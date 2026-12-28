@@ -8,6 +8,7 @@ apps on macOS and Windows.
   every outbound socket is protected before use, so traffic never loops back.
 - **DNS filtering**: intercepts all port-53 traffic; UDP/TCP, DoH, DoT and DoQ upstreams; TTL
   cache; hosts, domain-suffix, allow and `$important` rules.
+- **QUIC filtering**: reads the SNI of new HTTP/3 connections and applies the same rules as for TLS.
 - **Network rules**: AdGuard/uBlock network syntax (Brave `adblock-rust`), per-app scoping.
 - **Opt-in HTTPS filtering**: per-app and per-domain, leaf certificates minted from a root CA whose
   private key stays in the host's secure store; path rules, cosmetic filters and scriptlets.

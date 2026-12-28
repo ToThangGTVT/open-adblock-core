@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.3 — QUIC filtering
+
+- QUIC is filtered by server name. The first datagrams of a UDP/443 flow are held until the SNI
+  in the QUIC v1/v2 Initial packets is known (also when the ClientHello spans several datagrams),
+  then the same rules as for TLS over TCP apply: a blocked flow is dropped without opening a
+  socket, an allowed one is forwarded unchanged. Before, apps outside HTTPS filtering could
+  reach blocked hosts over HTTP/3 on hard-coded addresses or through their own DoH.
+- Each QUIC connection with a readable SNI is reported as one `quic` event, allowed or blocked.
+- `blockQuic` is unchanged and still takes precedence for HTTPS-filtered apps. HTTP/3 is not
+  decrypted. `API_VERSION` is unchanged.
+
 ## 0.8.2 — system resolver
 
 - Policy option `systemResolver` (default `false`): for hosts whose apps all resolve through one

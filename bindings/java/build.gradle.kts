@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "io.github.tothanggtvt.openadblock"
-version = "0.8.2"
+version = "0.8.3"
 
 java {
     withSourcesJar()

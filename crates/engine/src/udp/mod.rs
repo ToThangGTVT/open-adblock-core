@@ -1,4 +1,5 @@
 //! Bounded connected UDP NAT. Each flow expires after 120 seconds without traffic.
+mod quic;
 use crate::{
     sockets::{self, Protector, Stats},
     tun::NetworkConfig,
@@ -28,7 +29,8 @@ pub async fn serve(
     let mut dns_jobs = JoinSet::new();
     let dns_limit = Arc::new(tokio::sync::Semaphore::new(128));
     let mut owners = crate::policy::OwnerCache::default();
-    let mut quic_events: HashMap<Key, std::time::Instant> = HashMap::new();
+    let mut reported = Reported::default();
+    let mut quic = quic::Flows::default();
     let mut firewall = crate::policy::firewall_changes();
     loop {
         tokio::select! {
@@ -37,6 +39,7 @@ pub async fn serve(
                 if changed.is_err() { break; }
                 dns_jobs.abort_all(); while dns_jobs.join_next().await.is_some() {}
                 entries.clear();
+                quic.clear();
                 flows.abort_all(); while flows.join_next().await.is_some() {}
                 while reply_rx.try_recv().is_ok() {}
             }
@@ -45,6 +48,7 @@ pub async fn serve(
                 dns_jobs.abort_all(); while dns_jobs.join_next().await.is_some() {}
                 dns.reset().await;
                 entries.clear();
+                quic.clear();
                 flows.abort_all();
                 while flows.join_next().await.is_some() {}
                 while reply_rx.try_recv().is_ok() {}
@@ -68,20 +72,13 @@ pub async fn serve(
                 let Some((mut data, client, original)) = packet else { break; };
                 let owner = owners.owner(protector.as_ref(), 17, client, original);
                 if owner.blocked {
-                    let key = (client, original);
-                    if !quic_events.get(&key).is_some_and(|at| at.elapsed() < Duration::from_secs(30)) {
-                        if quic_events.len() >= 1024 { quic_events.clear(); }
-                        quic_events.insert(key, std::time::Instant::now());
+                    if reported.first((client, original)) {
                         crate::dns::event(original.ip().to_string(), true, Some("Tường lửa · Chặn truy cập mạng".into()), false, owner.uid, "firewall");
                     }
                     continue;
                 }
                 if let Some(domain) = drops_quic(&owner, original) {
-                    let key = (client, original);
-                    if !quic_events.get(&key).is_some_and(|at| at.elapsed() < Duration::from_secs(30)) {
-                        if quic_events.len() >= 1024 { quic_events.retain(|_, at| at.elapsed() < Duration::from_secs(30)); }
-                        if quic_events.len() >= 1024 { quic_events.clear(); }
-                        quic_events.insert(key, std::time::Instant::now());
+                    if reported.first((client, original)) {
                         crate::dns::event(domain.unwrap_or_else(|| original.ip().to_string()), true, Some("QUIC policy · UDP/443".into()), false, owner.uid, "quic");
                     }
                     continue;
@@ -105,10 +102,17 @@ pub async fn serve(
                 }
                 if entries.len() >= 1024 { continue; }
                 let Some(destination) = network.borrow().destination(original) else { continue; };
+                let datagrams = if original.port() == 443 && !owner.bypass {
+                    let Some(opened) = quic.inspect(key, data) else { continue; };
+                    if blocks_quic(&opened, &owner, key, &mut reported) { quic.block(key); continue; }
+                    opened.datagrams
+                } else {
+                    vec![data]
+                };
                 serial = serial.wrapping_add(1);
                 let generation = serial;
                 let (sender, mut receiver) = mpsc::channel::<Vec<u8>>(32);
-                let _ = sender.try_send(data);
+                for data in datagrams { let _ = sender.try_send(data); }
                 entries.insert(key, (generation, sender));
                 let protector = protector.clone();
                 let stats = stats.clone();
@@ -163,8 +167,63 @@ async fn receive(socket: &tokio::net::UdpSocket) -> std::io::Result<Vec<u8>> {
     }
 }
 
-/// UDP/443 is dropped only for apps whose HTTPS is filtered, so they fall back to TCP where the
-/// proxy can decrypt it. Every other app keeps HTTP/3: DNS blocking works the same over QUIC.
+/// Flows already in the log, so retransmissions do not repeat their event.
+#[derive(Default)]
+struct Reported(HashMap<Key, std::time::Instant>);
+impl Reported {
+    const WINDOW: Duration = Duration::from_secs(30);
+    /// Whether the flow has not been reported within the window; records it if so.
+    fn first(&mut self, key: Key) -> bool {
+        if self
+            .0
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < Self::WINDOW)
+        {
+            return false;
+        }
+        if self.0.len() >= 1024 {
+            self.0.retain(|_, at| at.elapsed() < Self::WINDOW);
+        }
+        if self.0.len() >= 1024 {
+            self.0.clear();
+        }
+        self.0.insert(key, std::time::Instant::now());
+        true
+    }
+}
+
+/// Applies the rules to a new UDP/443 flow and logs it, as `tcp::relay` does for TLS. Without a
+/// readable SNI the domain comes from DNS answers, or is the address itself; such flows are
+/// logged only when blocked, since they need not be QUIC at all.
+fn blocks_quic(
+    opened: &quic::Opened,
+    owner: &crate::policy::Owner,
+    key: Key,
+    reported: &mut Reported,
+) -> bool {
+    let ip = key.1.ip();
+    let domain = opened
+        .domain
+        .clone()
+        .or_else(|| crate::dns::reverse::lookup(owner.uid, ip))
+        .unwrap_or_else(|| ip.to_string());
+    let decision = crate::filter::current().matches(&domain, None, &owner.packages);
+    let blocked = decision.as_ref().is_some_and(|d| d.blocked);
+    if (blocked || opened.domain.is_some()) && reported.first(key) {
+        crate::dns::event(
+            domain,
+            blocked,
+            decision.map(|d| d.rule),
+            false,
+            owner.uid,
+            "quic",
+        );
+    }
+    blocked
+}
+
+/// UDP/443 is dropped without a look at the rules only for apps whose HTTPS is filtered, so they fall back to TCP where the
+/// proxy can decrypt it. Every other app keeps HTTP/3, filtered by server name (`blocks_quic`).
 /// Returns the reverse-looked-up domain for the event when the datagram is dropped.
 fn drops_quic(owner: &crate::policy::Owner, original: SocketAddr) -> Option<Option<String>> {
     // GoodbyeDPI `-q`: with DPI circumvention on, HTTP/3 falls back to TCP, where it applies.

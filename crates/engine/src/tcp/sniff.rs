@@ -121,7 +121,8 @@ fn tls(bytes: &[u8]) -> Parsed {
     }
     Parsed::NeedMore
 }
-fn client_hello(bytes: &[u8]) -> Option<Parsed> {
+/// The SNI of a ClientHello body (without the 4-byte handshake header).
+pub(crate) fn client_hello(bytes: &[u8]) -> Option<Parsed> {
     let mut at = 34;
     let session_len = *bytes.get(at)? as usize;
     at += 1 + session_len;

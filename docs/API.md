@@ -67,7 +67,7 @@ default shown; unknown fields are ignored. Invalid JSON returns `false` and keep
 
 ```json
 {
-  "blockQuic": true,          // drop QUIC (UDP 443) for HTTPS-filtered apps so they fall back to TCP
+  "blockQuic": true,          // drop QUIC (UDP 443) for HTTPS-filtered apps so they fall back to TCP; other QUIC is filtered by SNI
   "ipv6": true,               // false drops IPv6 from apps
   "bypassUids": [],           // app ids routed around filtering
   "blockedUids": [],          // app ids with no network at all (firewall); wins over bypass
