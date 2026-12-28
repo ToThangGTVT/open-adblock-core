@@ -103,6 +103,12 @@ public final class NativeEngine implements AdBlockEngine {
     }
 
     @Override
+    public String replaceRuleFiles(String listsJson, String customRules, boolean apply) {
+        return NativeBindings.replaceRuleFiles(
+                Objects.requireNonNull(listsJson), Objects.requireNonNull(customRules), apply);
+    }
+
+    @Override
     public String setResources(String scriptlets, String redirects) {
         return NativeBindings.setResources(Objects.requireNonNull(scriptlets), Objects.requireNonNull(redirects));
     }

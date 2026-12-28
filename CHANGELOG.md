@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.4 — filter lists from files
+
+- `replaceRuleFiles` / `oab_replace_rule_files`: compiles filter lists the engine reads from disk
+  line by line, instead of taking their whole text through the binding. `replaceRules` stays for
+  text. `API_VERSION` is unchanged.
+
 ## 0.8.3 — QUIC filtering
 
 - QUIC is filtered by server name. The first datagrams of a UDP/443 flow are held until the SNI

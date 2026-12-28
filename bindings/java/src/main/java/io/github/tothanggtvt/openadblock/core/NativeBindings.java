@@ -34,6 +34,7 @@ final class NativeBindings {
     static native boolean configureHttps(String json);
 
     static native String replaceRules(String dns, String browser, String custom, boolean apply);
+    static native String replaceRuleFiles(String lists, String custom, boolean apply);
 
     static native String setResources(String scriptlets, String redirects);
 

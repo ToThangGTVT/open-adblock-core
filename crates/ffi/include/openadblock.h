@@ -109,6 +109,10 @@ bool oab_configure_https(const char *json);
 /* Returns a JSON report; free with oab_string_free. `apply` false only validates. */
 char *oab_replace_rules(const char *dns_rules, const char *browser_rules,
                         const char *custom_rules, bool apply);
+/* Same, but the engine reads the lists from disk line by line. `lists_json` is
+ * {"dns":["/path"],"browser":["/path"]}. Returns the report, or {"error":".."} with the previous
+ * rules kept. */
+char *oab_replace_rule_files(const char *lists_json, const char *custom_rules, bool apply);
 char *oab_set_resources(const char *scriptlets, const char *redirects);
 
 /* --- Events ------------------------------------------------------------------------------- */

@@ -20,6 +20,7 @@ same protocols as Java over the C ABI) mirror it one to one.
 | DNS | `configureDns(json)` | `oab_configure_dns` | `configure_dns` |
 | HTTPS scope | `configureHttps(json)` | `oab_configure_https` | `configure_https` |
 | Filter lists | `replaceRules(dns, browser, custom, apply)` | `oab_replace_rules` | `replace_rules` |
+| Filter list files | `replaceRuleFiles(listsJson, custom, apply)` | `oab_replace_rule_files` | `replace_rule_files` |
 | Scriptlets | `setResources(scriptlets, redirects)` | `oab_set_resources` | `set_resources` |
 | Events | `setEventListener(l)` / `flushEvents()` | `oab_set_event_listener` / `oab_flush_events` | `set_event_sink` / `flush_events` |
 | Request capture | `setRequestCapture(app, session, min)` | `oab_set_request_capture` | `set_request_capture` |
@@ -104,7 +105,17 @@ default shown; unknown fields are ignored. Invalid JSON returns `false` and keep
 
 Decryption also requires an installed root CA (`setRootCa`).
 
-### Rule report — `replaceRules`
+### Filter list files — `replaceRuleFiles`
+
+```json
+{ "dns": ["/data/filters/hosts.txt"], "browser": ["/data/filters/easylist.txt"] }
+```
+
+The engine reads each file line by line, so memory use depends on the compiled rules and not on
+copies of the text. Prefer it over `replaceRules` for downloaded lists. Files are read only during
+the call. If one cannot be read the result is `{"error":"..."}` and the previous rules stay active.
+
+### Rule report — `replaceRules`, `replaceRuleFiles`
 
 ```json
 { "loaded": 1234, "ignored": 5, "errors": [ { "line": 7, "message": "..." } ] }

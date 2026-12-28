@@ -215,6 +215,32 @@ pub fn replace_rules(dns: &str, browser: &str, custom: &str, apply: bool) -> Str
     serde_json::to_string(&report).unwrap_or_else(|_| "{}".into())
 }
 
+/// Like [`replace_rules`], but the engine reads the lists from disk line by line, so no list is
+/// ever in memory as a whole. `lists` is `{"dns":["/path",..],"browser":["/path",..]}`. Returns
+/// the same report, or `{"error":"..."}` when `lists` is invalid or a file cannot be read; the
+/// previous rules then stay active.
+pub fn replace_rule_files(lists: &str, custom: &str, apply: bool) -> String {
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Lists {
+        dns: Vec<std::path::PathBuf>,
+        browser: Vec<std::path::PathBuf>,
+    }
+    let report = serde_json::from_str::<Lists>(lists)
+        .map_err(std::io::Error::from)
+        .and_then(|Lists { dns, browser }| {
+            if apply {
+                filter::replace_files(&dns, &browser, custom)
+            } else {
+                filter::Rules::compile_files(&dns, &browser, custom).map(|rules| rules.report)
+            }
+        });
+    match report {
+        Ok(report) => serde_json::to_string(&report).unwrap_or_else(|_| "{}".into()),
+        Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
+    }
+}
+
 /// Installs AdGuard Scriptlets `scriptlets.corelibs.json` / `redirects.json` (either may be
 /// empty). Returns `{"scriptlets":n,"redirects":n,"skipped":n}` or `{"error":"..."}`; on error
 /// the previous set stays active.

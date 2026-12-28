@@ -71,6 +71,18 @@ public final class NativeEngine: AdBlockEngine, @unchecked Sendable {
             ?? RuleReport(loaded: 0, ignored: 0, errors: [])
     }
 
+    public func replaceRuleFiles(dns: [URL], browser: [URL], custom: String, apply: Bool) throws
+        -> RuleReport
+    {
+        let lists = try JSONEncoder().encode(["dns": dns.map(\.path), "browser": browser.map(\.path)])
+        let json = Self.take(oab_replace_rule_files(String(decoding: lists, as: UTF8.self), custom, apply)) ?? ""
+        guard let report = try? JSONDecoder().decode(RuleReport.self, from: Data(json.utf8)) else {
+            let failure = try? JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+            throw RuleFileError(message: failure?["error"] ?? "invalid input")
+        }
+        return report
+    }
+
     public func setResources(scriptlets: String, redirects: String) -> String {
         Self.take(oab_set_resources(scriptlets, redirects)) ?? #"{"error":"invalid input"}"#
     }

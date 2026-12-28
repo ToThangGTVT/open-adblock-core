@@ -53,3 +53,50 @@ fn dns_and_browser_lists_do_not_mix() {
     assert!(mixed.lookup("ads.test").unwrap().blocked);
     assert!(mixed.cosmetic_page("site.test").css.contains(".banner"));
 }
+
+#[test]
+fn files_compile_like_their_text_and_a_missing_one_keeps_the_rules() {
+    use openadblock_engine::{api, filter};
+    let folder = std::env::temp_dir().join(format!("openadblock-lists-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = folder.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    // CRLF, invalid UTF-8 in a comment, and no newline at the end of the first list.
+    let hosts = write("hosts.txt", b"# \xff\r\n0.0.0.0 ads.test\r\n||last.test^");
+    let more = write("more.txt", b"||more.test^\n##.banner\n");
+    let browser = write(
+        "browser.txt",
+        "! tiếng Việt\n||site.test/ads/*\n##.ad\n".as_bytes(),
+    );
+    let lists = |dns: &[&std::path::Path]| {
+        serde_json::json!({ "dns": dns, "browser": [&browser] }).to_string()
+    };
+    let text = |path| String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
+    let from_text = api::replace_rules(
+        &format!("{}\n{}", text(&hosts), text(&more)),
+        &text(&browser),
+        "@@||ok.test^",
+        false,
+    );
+    let from_files = api::replace_rule_files(&lists(&[&hosts, &more]), "@@||ok.test^", false);
+    assert_eq!(from_files, from_text);
+    assert!(from_files.contains(r#""applied":false"#));
+
+    let report = api::replace_rule_files(&lists(&[&hosts, &more]), "", true);
+    assert!(report.contains(r#""applied":true"#), "{report}");
+    let missing = folder.join("missing.txt");
+    let report = api::replace_rule_files(&lists(&[&missing]), "", true);
+    assert!(report.starts_with(r#"{"error":"missing.txt: "#), "{report}");
+    assert!(api::replace_rule_files("not json", "", true).contains("error"));
+    for domain in ["ads.test", "last.test", "more.test"] {
+        assert!(
+            filter::current().lookup(domain).unwrap().blocked,
+            "{domain}"
+        );
+    }
+    filter::replace("", "");
+    std::fs::remove_dir_all(folder).unwrap();
+}

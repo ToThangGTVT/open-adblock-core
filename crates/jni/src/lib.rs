@@ -368,6 +368,21 @@ pub extern "system" fn Java_io_github_tothanggtvt_openadblock_core_NativeBinding
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_tothanggtvt_openadblock_core_NativeBindings_replaceRuleFiles(
+    mut env: JNIEnv,
+    _: JClass,
+    lists: JString,
+    custom: JString,
+    apply: jboolean,
+) -> jstring {
+    let (Some(lists), Some(custom)) = (string(&mut env, &lists), string(&mut env, &custom)) else {
+        return std::ptr::null_mut();
+    };
+    let report = api::replace_rule_files(&lists, &custom, apply == JNI_TRUE);
+    new_string(&mut env, &report)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_tothanggtvt_openadblock_core_NativeBindings_setResources(
     mut env: JNIEnv,
     _: JClass,

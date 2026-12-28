@@ -98,6 +98,10 @@ final class NativeEngineTests: XCTestCase {
         XCTAssertEqual(engine.apiVersion, openAdBlockAPIVersion)
         XCTAssertFalse(engine.version.isEmpty)
         XCTAssertEqual(engine.replaceRules(dns: "||ads.example^", browser: "", custom: "", apply: false).loaded, 1)
+        XCTAssertEqual(try engine.replaceRuleFiles(dns: [], browser: [], custom: "||ads.example^", apply: false).loaded, 1)
+        XCTAssertThrowsError(
+            try engine.replaceRuleFiles(
+                dns: [URL(fileURLWithPath: "/missing.txt")], browser: [], custom: "", apply: false))
         XCTAssertTrue(engine.configureDNS(json: "{}"))
         XCTAssertFalse(engine.configurePolicy(json: "not json"))
 

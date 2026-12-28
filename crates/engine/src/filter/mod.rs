@@ -1,12 +1,15 @@
 //! Immutable exact/suffix domain matcher. Compiles off the tunnel worker and swaps atomically.
 mod cosmetic;
 pub use cosmetic::Page;
+mod files;
 mod network;
 pub mod resources;
 pub use network::Context;
 use serde::Serialize;
 use std::{
     collections::HashMap,
+    io,
+    path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
     sync::{Arc, OnceLock, RwLock},
 };
@@ -56,6 +59,89 @@ enum Scope {
     /// Everywhere: user rules and the `system` text of [`Rules::compile`].
     All,
 }
+/// Sorts lines into the domain matcher and the two adblock engines.
+struct Compiler {
+    rules: Rules,
+    network: network::Builder,
+    cosmetic: String,
+}
+impl Compiler {
+    /// `lines` sizes the domain table up front: growing it would briefly hold two copies.
+    fn new(lines: usize) -> Self {
+        Self {
+            rules: Rules {
+                entries: HashMap::with_capacity(lines),
+                ..Rules::default()
+            },
+            network: network::Builder::default(),
+            cosmetic: String::new(),
+        }
+    }
+    fn text(&mut self, text: &str, scope: Scope, is_custom: bool) {
+        for (index, line) in text.lines().enumerate() {
+            self.line(line, index, scope, is_custom);
+        }
+    }
+    /// `index` is only reported for custom rules.
+    fn line(&mut self, line: &str, index: usize, scope: Scope, is_custom: bool) {
+        let line = line.trim();
+        let parsed = if cosmetic::candidate(line) {
+            if scope == Scope::Dns {
+                Err("Danh sách DNS không áp dụng ẩn phần tử")
+            } else {
+                cosmetic::accepts(line).map(|()| {
+                    self.cosmetic.push_str(line);
+                    self.cosmetic.push('\n');
+                    self.rules.report.loaded += 1;
+                })
+            }
+        } else if scope == Scope::Browser {
+            if comment(line) {
+                Ok(())
+            } else if network::accepts(line) {
+                self.network(line, is_custom);
+                self.rules.report.loaded += 1;
+                Ok(())
+            } else {
+                Err("Network rule chưa được hỗ trợ")
+            }
+        } else {
+            let candidate = scope == Scope::All && network::candidate(line);
+            let parsed = self.rules.parse(line, is_custom);
+            if candidate && (parsed.is_ok() || network::accepts(line)) {
+                self.network(line, is_custom);
+                if parsed.is_err() {
+                    // Context-dependent rule: enforced only by the HTTPS proxy.
+                    self.rules.report.loaded += 1;
+                    return;
+                }
+            }
+            parsed
+        };
+        if let Err(message) = parsed {
+            let report = &mut self.rules.report;
+            report.ignored += 1;
+            if is_custom && report.errors.len() < 100 {
+                report.errors.push(LineError {
+                    line: index + 1,
+                    message: message.into(),
+                });
+            }
+        }
+    }
+    fn network(&mut self, line: &str, is_custom: bool) {
+        self.network.push(line, is_custom);
+        if cosmetic::switches_hiding(line) {
+            self.cosmetic.push_str(line);
+            self.cosmetic.push('\n');
+        }
+    }
+    fn finish(mut self) -> Rules {
+        self.rules.network = self.network.build();
+        self.rules.cosmetic = cosmetic::Cosmetic::build(self.cosmetic);
+        self.rules
+    }
+}
 impl Rules {
     /// `system` applies everywhere, like `custom`. The app passes DNS and browser lists apart
     /// with [`Rules::compile_lists`].
@@ -69,76 +155,33 @@ impl Rules {
             (custom, Scope::All, true),
         ])
     }
+    /// Like [`Rules::compile_lists`], reading the lists from disk line by line: no list is ever in
+    /// memory as a whole.
+    pub fn compile_files(dns: &[PathBuf], browser: &[PathBuf], custom: &str) -> io::Result<Self> {
+        let mut lines = custom.lines().count();
+        for path in dns {
+            lines += files::count_lines(path)?;
+        }
+        let mut compiler = Compiler::new(lines);
+        for (paths, scope) in [(dns, Scope::Dns), (browser, Scope::Browser)] {
+            for path in paths {
+                files::each_line(path, |line| compiler.line(line, 0, scope, false))?;
+            }
+        }
+        compiler.text(custom, Scope::All, true);
+        Ok(compiler.finish())
+    }
     fn build(sources: &[(&str, Scope, bool)]) -> Self {
-        let capacity = sources
+        let lines = sources
             .iter()
             .filter(|(_, scope, _)| *scope != Scope::Browser)
             .map(|(text, _, _)| text.lines().count())
             .sum();
-        let mut rules = Self {
-            entries: HashMap::with_capacity(capacity),
-            ..Self::default()
-        };
-        let mut network = network::Builder::default();
-        let mut cosmetic = String::new();
+        let mut compiler = Compiler::new(lines);
         for &(text, scope, is_custom) in sources {
-            for (index, line) in text.lines().enumerate() {
-                let line = line.trim();
-                let parsed = if cosmetic::candidate(line) {
-                    if scope == Scope::Dns {
-                        Err("Danh sách DNS không áp dụng ẩn phần tử")
-                    } else {
-                        cosmetic::accepts(line).map(|()| {
-                            cosmetic.push_str(line);
-                            cosmetic.push('\n');
-                            rules.report.loaded += 1;
-                        })
-                    }
-                } else if scope == Scope::Browser {
-                    if comment(line) {
-                        Ok(())
-                    } else if network::accepts(line) {
-                        network.push(line, is_custom);
-                        if cosmetic::switches_hiding(line) {
-                            cosmetic.push_str(line);
-                            cosmetic.push('\n');
-                        }
-                        rules.report.loaded += 1;
-                        Ok(())
-                    } else {
-                        Err("Network rule chưa được hỗ trợ")
-                    }
-                } else {
-                    let candidate = scope == Scope::All && network::candidate(line);
-                    let parsed = rules.parse(line, is_custom);
-                    if candidate && (parsed.is_ok() || network::accepts(line)) {
-                        network.push(line, is_custom);
-                        if cosmetic::switches_hiding(line) {
-                            cosmetic.push_str(line);
-                            cosmetic.push('\n');
-                        }
-                        if parsed.is_err() {
-                            // Context-dependent rule: enforced only by the HTTPS proxy.
-                            rules.report.loaded += 1;
-                            continue;
-                        }
-                    }
-                    parsed
-                };
-                if let Err(message) = parsed {
-                    rules.report.ignored += 1;
-                    if is_custom && rules.report.errors.len() < 100 {
-                        rules.report.errors.push(LineError {
-                            line: index + 1,
-                            message: message.into(),
-                        });
-                    }
-                }
-            }
+            compiler.text(text, scope, is_custom);
         }
-        rules.network = network.build();
-        rules.cosmetic = cosmetic::Cosmetic::build(cosmetic);
-        rules
+        compiler.finish()
     }
     fn parse(&mut self, line: &str, custom: bool) -> Result<(), &'static str> {
         let line = line.trim();
@@ -537,6 +580,10 @@ pub fn replace(system: &str, custom: &str) -> Report {
 }
 pub fn replace_lists(dns: &str, browser: &str, custom: &str) -> Report {
     install(Rules::compile_lists(dns, browser, custom))
+}
+/// Keeps the active rules when a list cannot be read.
+pub fn replace_files(dns: &[PathBuf], browser: &[PathBuf], custom: &str) -> io::Result<Report> {
+    Rules::compile_files(dns, browser, custom).map(install)
 }
 fn install(mut rules: Rules) -> Report {
     if !rules.report.errors.is_empty() {

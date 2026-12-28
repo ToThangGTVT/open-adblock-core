@@ -29,6 +29,8 @@ public final class NativeEngineSmokeTest {
         check(engine.apiVersion() == AdBlockEngine.API_VERSION, "api version");
         check(!engine.version().isEmpty(), "version");
         check(engine.replaceRules("||ads.example^", "", "", false).contains("\"loaded\":1"), "rules");
+        check(engine.replaceRuleFiles("{}", "||ads.example^", false).contains("\"loaded\":1"), "rule files");
+        check(engine.replaceRuleFiles("{\"dns\":[\"/missing\"]}", "", true).contains("\"error\""), "missing file");
         check(engine.configureDns("{}"), "dns config");
         check(!engine.configurePolicy("not json"), "invalid policy rejected");
         check(engine.counters().packetsIn() == 0, "idle counters");

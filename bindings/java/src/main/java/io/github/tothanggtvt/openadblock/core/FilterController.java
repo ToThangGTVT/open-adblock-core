@@ -14,6 +14,16 @@ public interface FilterController {
     String replaceRules(String dnsRules, String browserRules, String customRules, boolean apply);
 
     /**
+     * Like {@link #replaceRules}, but the engine reads the lists from disk line by line, so their
+     * size does not count against the Java heap.
+     *
+     * @param listsJson paths by scope: {@code {"dns":["/path"],"browser":["/path"]}}
+     * @return the same report, or {@code {"error":".."}} when a file cannot be read; on error the
+     *     previous rules stay active
+     */
+    String replaceRuleFiles(String listsJson, String customRules, boolean apply);
+
+    /**
      * Installs AdGuard Scriptlets {@code scriptlets.corelibs.json} / {@code redirects.json}
      * (either may be empty).
      *

@@ -18,6 +18,9 @@ int main(void) {
     CHECK(oab_api_version() == OAB_API_VERSION);
     CHECK(strlen(oab_version()) > 0);
 
+    char *files = oab_replace_rule_files("{\"dns\":[\"/missing\"]}", "", false);
+    CHECK(files != NULL && strstr(files, "\"error\"") != NULL);
+    oab_string_free(files);
     char *report = oab_replace_rules("||ads.example^\n", NULL, "", false);
     CHECK(report != NULL && strstr(report, "\"loaded\":1") != NULL);
     oab_string_free(report);

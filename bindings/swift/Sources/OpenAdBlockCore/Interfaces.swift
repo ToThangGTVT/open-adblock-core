@@ -68,6 +68,10 @@ public protocol FilterController {
     /// `dns` lists feed the domain matcher, `browser` lists only decrypted HTTPS, `custom` both.
     /// With `apply` false the lists are only validated.
     func replaceRules(dns: String, browser: String, custom: String, apply: Bool) -> RuleReport
+    /// The engine reads the lists from disk line by line. Throws, keeping the previous rules, when
+    /// a file cannot be read.
+    func replaceRuleFiles(dns: [URL], browser: [URL], custom: String, apply: Bool) throws
+        -> RuleReport
     /// AdGuard Scriptlets resources; returns the engine's JSON result.
     func setResources(scriptlets: String, redirects: String) -> String
 }
@@ -149,6 +153,15 @@ public struct TrafficCounters: Equatable, Sendable {
 }
 
 /// Result of compiling filter lists.
+/// A filter list file the engine could not read.
+public struct RuleFileError: Error, Equatable, Sendable {
+    public var message: String
+
+    public init(message: String) {
+        self.message = message
+    }
+}
+
 public struct RuleReport: Decodable, Equatable, Sendable {
     public struct LineError: Decodable, Equatable, Sendable {
         public var line: Int

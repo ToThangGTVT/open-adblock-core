@@ -396,6 +396,20 @@ pub unsafe extern "C" fn oab_replace_rules(
     }
 }
 
+/// Returns the JSON report or `{"error":".."}` (free with `oab_string_free`), or NULL on invalid
+/// UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn oab_replace_rule_files(
+    lists: *const c_char,
+    custom: *const c_char,
+    apply: bool,
+) -> *mut c_char {
+    match (text(lists), text(custom)) {
+        (Some(lists), Some(custom)) => owned(&api::replace_rule_files(lists, custom, apply)),
+        _ => std::ptr::null_mut(),
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn oab_set_resources(
     scriptlets: *const c_char,
